@@ -1,0 +1,9 @@
+[package]
+name = "paymod-street-lock"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "CKB Lock Script for PayMod: Street Tax. Guards Native Spore DOB gear during street runs with Pay-Mod, Atomic Melt-to-Pay, Pocket-Shave Robbery and Timeout Rescue."
+
+[dependencies]
+ckb-std = { version = "1.1.0", default-features = false, features = ["allocator", "calc-hash", "ckb-types", "dummy-atomic"] }
