@@ -1,0 +1,14 @@
+{
+  "network": "pudge-testnet",
+  "contract": "paymod-street-lock",
+  "txHash": "0x340ced3764f394e18657b278ca426a0a4646ecce744ad263ef616870f0c85db5",
+  "outPoint": {
+    "txHash": "0x340ced3764f394e18657b278ca426a0a4646ecce744ad263ef616870f0c85db5",
+    "index": "0x0"
+  },
+  "codeHash": "0xbc1e44831a415d7baced7f25a741ff433f881d6049c1500c131ac54fa00c44d9",
+  "hashType": "data2",
+  "binarySizeBytes": 30592,
+  "modTreasuryAddress": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf0wt678adudgnmevmj6lactvseffvmjmcma4aw0",
+  "modTreasuryLockHash": "0xfcc568c0d0370112217a8637855d55643d3a8271f364770c46548c298b392200"
+}

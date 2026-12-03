@@ -27,8 +27,8 @@ use ckb_std::{
     ckb_types::{bytes::Bytes, prelude::*},
     error::SysError,
     high_level::{
-        load_cell_capacity, load_cell_data, load_cell_lock_hash, load_cell_type_hash,
-        load_input_since, load_script, QueryIter,
+        load_cell_capacity, load_cell_data, load_cell_lock, load_cell_lock_hash,
+        load_cell_type_hash, load_input_since, load_script, load_script_hash, QueryIter,
     },
 };
 
@@ -138,10 +138,18 @@ fn run() -> Result<(), Error> {
     let min_floor_shannons = u64::from_le_bytes(args[72..80].try_into().unwrap());
     let timeout_since = u64::from_le_bytes(args[80..88].try_into().unwrap());
 
-    // Guard exactly 1 Spore cell per lock group to keep settlement unambiguous.
+    // Guard exactly 1 Spore cell per tx for this lock script so one Mod tax output
+    // cannot unlock multiple guarded cells with different args in the same transaction.
     let group_count = QueryIter::new(load_cell_capacity, Source::GroupInput).count();
     if group_count != 1 {
         return Err(Error::InvalidGroupShape);
+    }
+    let my_code_hash = script.code_hash();
+    let my_script_hash = load_script_hash()?;
+    for (idx, lock) in QueryIter::new(load_cell_lock, Source::Input).enumerate() {
+        if lock.code_hash() == my_code_hash && load_cell_lock_hash(idx, Source::Input)? != my_script_hash {
+            return Err(Error::InvalidGroupShape);
+        }
     }
 
     let has_owner = has_input_lock(&owner_lock_hash);

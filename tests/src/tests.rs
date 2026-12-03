@@ -105,7 +105,7 @@ fn test_pay_mod_and_atomic_melt_to_pay() {
         Some(env.mock_spore_type.clone()),
         spore_data.clone(),
     );
-    // Secondary Spore in owner's wallet that will be atomically melted to pay the 50 CKB Mod tax
+    // Secondary Spore in owner's wallet that will be atomically melted to pay the 65 CKB Mod tax
     let sacrifice_spore = env.add_cell(
         200 * CKB,
         env.owner_lock.clone(),

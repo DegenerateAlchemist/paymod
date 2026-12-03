@@ -1,0 +1,37 @@
+{
+  "network": "pudge-testnet",
+  "contract": "paymod-street-lock",
+  "codeHash": "0xbc1e44831a415d7baced7f25a741ff433f881d6049c1500c131ac54fa00c44d9",
+  "deploymentTx": "0x340ced3764f394e18657b278ca426a0a4646ecce744ad263ef616870f0c85db5",
+  "player": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvp88u8s84kfy8n5045utmgacyfqc29x9sqfatu5",
+  "modTreasury": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf0wt678adudgnmevmj6lactvseffvmjmcma4aw0",
+  "fundingTx": "0x12a68a373e314d1d34c8fd063ce1f1d513b3f207c96c8ea236a226d124ac8b9f",
+  "runs": [
+    {
+      "path": "PAY_MOD",
+      "mintTx": "0xed72603397b9ecad7d208e36884b37f50452d036d18ec954c67c06ecde115a56",
+      "lockTx": "0x7128048cf47555b3dcc58a2e4680138b1bbf1df75a0264a2cfe56269695ed9ac",
+      "unlockTx": "0xcbee772be57ab4a58f716ebf5af934ab766f4d6af97110053aa5743b2dbe656a"
+    },
+    {
+      "path": "CLEAN_ESCAPE",
+      "mintTx": "0x6efc00ebe871f1e674243829109d1f00f161e1fe4be6d6085a798efc9a8d9e6e",
+      "lockTx": "0xa831c7e134056a0b63e189f242f5a25df5d7d2963b4f8087b1b369de8bf017b5",
+      "unlockTx": "0x7fa63f5b3212106f8a384a8b79848b8547ade156bbaf16212fd529f37558c31d"
+    },
+    {
+      "path": "TIMEOUT_RESCUE",
+      "timeoutBlock": "23281466",
+      "earlyAttempt": "Client request error TransactionFailedToVerify: Verification failed Transaction(Immature(Inputs[0]): the transaction is immature because of the since requirement)",
+      "mintTx": "0x03397876d55d0a6b6388f53208e0657d4d52043f8f8ca2bd85a2d4bdb38f9a9b",
+      "lockTx": "0x5840d81ee7501decbc74b71bb4c278fb827ba1adae643cb99f5db88792ea6e8f",
+      "unlockTx": "0xe6ae745c5cbfee84056e5a0ffd5dc4413aae11150b167df5b2864c81c6585339"
+    },
+    {
+      "path": "UNAUTHORIZED_REJECTED",
+      "mintTx": "0x253fd7d53cc7e1c940ffe9a754924667624391e3bca31eaf75d2ef4df8de9203",
+      "lockTx": "0xdb4078d1d21b7a8d82e599c567da9f6df134c4591040674ca9c1e8c75d195ec8",
+      "nodeResponse": "Client request error TransactionFailedToVerify: Verification failed Script(TransactionScriptError { source: Inputs[0].Lock, cause: ValidationFailure: see error code 12 on page https://nervosnetwork.github.io/ckb-script-error-codes/by-data-hash/bc1e44831a415d7baced7f25a741ff433f881d6049c1500c131ac54f"
+    }
+  ]
+}

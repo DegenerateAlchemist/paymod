@@ -3,5 +3,8 @@ node_modules/
 web/node_modules/
 web/dist/
 scripts/node_modules/
+*.tsbuildinfo
 .env
+.env.*
 *.local
+scripts/.keys.local

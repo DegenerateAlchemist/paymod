@@ -60,9 +60,12 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
   useEffect(() => {
     if (!bolting) return;
     let raf = 0;
-    const step = () => {
+    let last = performance.now();
+    const step = (now: number) => {
+      const dtScale = Math.min(3, (now - last) / 16.67);
+      last = now;
       setCursor((prev) => {
-        let next = prev + dirRef.current * 3.4;
+        let next = prev + dirRef.current * 3.4 * dtScale;
         if (next >= 100) {
           next = 100;
           dirRef.current = -1;
@@ -113,7 +116,9 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
   const missPenalty =
     surplus > 0
       ? `${surplus} CKB of the ${equippedGear.name} you are carrying`
-      : `${REP_PENALTY} REP (the ${equippedGear.name} you carry is worth only ${equippedGear.ckbCapacity} CKB, so there is nothing extra to grab)`;
+      : equippedGear.ckbCapacity === 0
+      ? `${REP_PENALTY} REP (you are running empty-handed)`
+      : `${REP_PENALTY} REP (your ${equippedGear.name} is at its ${equippedGear.ckbCapacity} CKB base floor)`;
   const canPayCash = liquidCkb >= encounter.taxCkb;
   const missingCash = Math.max(0, encounter.taxCkb - liquidCkb);
   const selectedItem = meltableGear.find((g) => g.id === selectedMeltId);
@@ -145,7 +150,13 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
     >
       <div
         className={`retro-paper ${meltProgress > 0 ? "shaking" : ""}`}
-        style={{ width: "100%", maxWidth: 760, padding: 16 }}
+        style={{
+          width: "100%",
+          maxWidth: 760,
+          maxHeight: "94dvh",
+          overflowY: "auto",
+          padding: 16,
+        }}
       >
         {/* Header: portrait + speech bubble */}
         <div
@@ -379,8 +390,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                 </>
               ) : (
                 <div style={{ fontSize: 19, lineHeight: 1.2, flex: 1, opacity: 0.75 }}>
-                  No spare item in your stash. Equip a different one or craft
-                  another first.
+                  No spare item in your stash to sell right now.
                 </div>
               )}
             </div>

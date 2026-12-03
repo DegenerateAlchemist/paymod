@@ -177,11 +177,13 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
     floats: [] as FloatingText[],
   });
   const wasPausedRef = useRef(paused);
+  const activeRunRef = useRef(running && !paused);
+  activeRunRef.current = running && !paused;
 
   const triggerDash = () => {
     const s = stateRef.current;
     const now = performance.now();
-    if (!running || paused || s.extracted) return;
+    if (!activeRunRef.current || s.extracted) return;
     if (now < s.dashReadyAt) return;
     s.dashUntil = now + DASH_DURATION_MS;
     s.dashReadyAt = now + DASH_COOLDOWN_MS;
@@ -274,6 +276,7 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if (!activeRunRef.current) return;
       if (
         ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "W", "A", "S", "D"].includes(
           e.key
@@ -295,7 +298,7 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  });
+  }, []);
 
   useEffect(() => {
     let raf = 0;
@@ -367,8 +370,9 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
           }
         }
 
+        const dtScale = Math.min(3, Math.max(0.25, dt / 16.67));
         const dashing = now < s.dashUntil;
-        const speed = dashing ? 5.3 : 2.9;
+        const speed = (dashing ? 5.3 : 2.9) * dtScale;
         const nx = s.px + dx * speed;
         const ny = s.py + dy * speed;
         if (isWalkable(nx, s.py)) s.px = nx;
@@ -416,8 +420,8 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
           const angleToPlayer = Math.atan2(s.py - mod.y, s.px - mod.x);
           const facing = DIR_ANGLES[mod.dir];
           const angleDiff = Math.abs(normalizeAngle(angleToPlayer - facing));
-          const inCone = distToPlayer < 240 && angleDiff < 0.9; // ~103 deg cone
-          const inProximity = distToPlayer < 56;
+          const inCone = distToPlayer < 190 && angleDiff < 0.72;
+          const inProximity = distToPlayer < 52;
           const seesPlayer =
             now >= s.graceUntil &&
             (inCone || inProximity) &&
@@ -432,7 +436,7 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
             } else {
               mod.dir = cdy >= 0 ? "front" : "back";
             }
-            const chaseSpeed = Math.min(2.35, mod.speed * 1.32);
+            const chaseSpeed = Math.min(2.35, mod.speed * 1.32) * dtScale;
             const stepX = (cdx / Math.max(1, distToPlayer)) * chaseSpeed;
             const stepY = (cdy / Math.max(1, distToPlayer)) * chaseSpeed;
             if (isWalkable(mod.x + stepX, mod.y)) mod.x += stepX;
@@ -443,7 +447,7 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
             const mdx = tx - mod.x;
             const mdy = ty - mod.y;
             const d = Math.hypot(mdx, mdy);
-            if (d < 3) {
+            if (d < 4) {
               mod.x = tx;
               mod.y = ty;
               mod.wpIdx = (mod.wpIdx + 1) % mod.waypoints.length;
@@ -453,14 +457,14 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
               } else {
                 mod.dir = mdy >= 0 ? "front" : "back";
               }
-              const stepX = (mdx / d) * mod.speed;
-              const stepY = (mdy / d) * mod.speed;
+              const stepX = (mdx / d) * mod.speed * dtScale;
+              const stepY = (mdy / d) * mod.speed * dtScale;
               let moved = false;
-              if (isWalkable(mod.x + stepX, mod.y)) {
+              if (Math.abs(stepX) > 0.01 && isWalkable(mod.x + stepX, mod.y)) {
                 mod.x += stepX;
                 moved = true;
               }
-              if (isWalkable(mod.x, mod.y + stepY)) {
+              if (Math.abs(stepY) > 0.01 && isWalkable(mod.x, mod.y + stepY)) {
                 mod.y += stepY;
                 moved = true;
               }
@@ -554,14 +558,14 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
         mapConfig.safeExitRow * TILE + 25
       );
 
-      // 2. DIRECTIONAL VISION CONES (drawn on street under props/characters)
+      // 2. DIRECTIONAL VISION CONES (matches 190px / ±0.72 rad detection)
       for (const mod of s.mods) {
         if (now < mod.stunUntil) continue;
         const facing = DIR_ANGLES[mod.dir];
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(mod.x, mod.y);
-        ctx.arc(mod.x, mod.y, 130, facing - 0.65, facing + 0.65);
+        ctx.arc(mod.x, mod.y, 190, facing - 0.72, facing + 0.72);
         ctx.closePath();
         ctx.fillStyle = mod.chasing
           ? "rgba(200, 62, 55, 0.34)"
@@ -764,11 +768,13 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
     <div style={{ position: "relative", width: "100%" }}>
       <canvas
         ref={canvasRef}
+        className="stage-canvas"
         width={W}
         height={H}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         style={{
           width: "100%",
           height: "auto",

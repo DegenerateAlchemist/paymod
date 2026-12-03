@@ -99,7 +99,7 @@ export const MAPS: Record<MapId, MapConfig> = {
     mods: [
       {
         id: 1,
-        name: "BIG CAESAR",
+        name: "BIG DARK",
         xTile: 4.5,
         yTile: 3.5,
         waypoints: [
@@ -126,7 +126,7 @@ export const MAPS: Record<MapId, MapConfig> = {
           [7.5, 3.5],
         ],
         speed: 1.45,
-        shout: "GIVE UNTO CAESAR!",
+        shout: "PAY THE MOD!",
       },
       {
         id: 3,
@@ -203,7 +203,7 @@ export const MAPS: Record<MapId, MapConfig> = {
     mods: [
       {
         id: 1,
-        name: "CRYSTAL CAESAR",
+        name: "CRYSTAL LORD",
         xTile: 4.5,
         yTile: 1.5,
         waypoints: [
@@ -250,7 +250,7 @@ export const MAPS: Record<MapId, MapConfig> = {
           [6.5, 6.5],
         ],
         speed: 1.5,
-        shout: "GIVE UNTO CAESAR!",
+        shout: "PAY THE MOD!",
       },
     ],
     crates: [
@@ -308,7 +308,7 @@ export const MAPS: Record<MapId, MapConfig> = {
     mods: [
       {
         id: 1,
-        name: "BOG CAESAR",
+        name: "BOG LORD",
         xTile: 5.5,
         yTile: 3.5,
         waypoints: [
@@ -349,7 +349,7 @@ export const MAPS: Record<MapId, MapConfig> = {
           [10.5, 8.5],
         ],
         speed: 1.6,
-        shout: "GIVE UNTO CAESAR!",
+        shout: "PAY THE MOD!",
       },
     ],
     crates: [

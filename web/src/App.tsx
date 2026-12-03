@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
 import { createSpore, findSporesBySigner, meltSpore } from "@ckb-ccc/spore";
 import { RunSummary, StreetCanvas } from "./game/StreetCanvas";
@@ -6,14 +6,22 @@ import { RunSummary, StreetCanvas } from "./game/StreetCanvas";
 const MOD_TREASURY_ADDRESS =
   "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf0wt678adudgnmevmj6lactvseffvmjmcma4aw0";
 
-async function waitCommitted(client: ccc.Client, txHash: string) {
+async function waitCommitted(
+  client: ccc.Client,
+  txHash: string
+): Promise<boolean> {
   for (let i = 0; i < 30; i++) {
-    const res = await client.getTransaction(txHash);
-    if (res?.status === "committed") return;
+    try {
+      const res = await client.getTransaction(txHash);
+      if (res?.status === "committed") return true;
+    } catch {
+      // Transient RPC error; keep polling
+    }
     await new Promise((r) => setTimeout(r, 2500));
   }
+  return false;
 }
-import { INITIAL_GEAR, ModEncounter, SporeGear } from "./game/types";
+import { ModEncounter, SporeGear } from "./game/types";
 import { MAP_ORDER, MapId, MAPS } from "./game/maps";
 import { isMuted, setMuted, sfx } from "./game/audio";
 import { ShakedownModal, REP_PENALTY } from "./components/ShakedownModal";
@@ -42,9 +50,9 @@ function loadSave(): SavedProgress | null {
     return {
       rep: parsed.rep,
       bestStreak: parsed.bestStreak ?? 0,
-      demoCkb: parsed.demoCkb ?? 800,
+      demoCkb: parsed.demoCkb ?? 0,
       taxPool: parsed.taxPool ?? 1450,
-      gearList: parsed.gearList.length > 0 ? parsed.gearList : INITIAL_GEAR,
+      gearList: parsed.gearList,
     };
   } catch {
     return null;
@@ -58,19 +66,14 @@ export default function App() {
 
   const [address, setAddress] = useState<string>("");
   const [chainBalance, setChainBalance] = useState<number | null>(null);
-  const [demoCkb, setDemoCkb] = useState<number>(saved?.demoCkb ?? 800);
+  const [demoCkb, setDemoCkb] = useState<number>(0);
   const [taxPool, setTaxPool] = useState<number>(saved?.taxPool ?? 1450);
   const [rep, setRep] = useState<number>(saved?.rep ?? 0);
   const [streak, setStreak] = useState<number>(0);
   const [bestStreak, setBestStreak] = useState<number>(saved?.bestStreak ?? 0);
 
-  const [gearList, setGearList] = useState<SporeGear[]>(
-    saved?.gearList ?? INITIAL_GEAR
-  );
-  const [equippedId, setEquippedId] = useState<string>(
-    (saved?.gearList ?? INITIAL_GEAR).find((g) => g.status !== "MELTED")?.id ??
-      INITIAL_GEAR[0].id
-  );
+  const [gearList, setGearList] = useState<SporeGear[]>([]);
+  const [equippedId, setEquippedId] = useState<string>("");
   const [selectedMap, setSelectedMap] = useState<MapId>("summer");
 
   const activeMap = MAPS[selectedMap];
@@ -126,7 +129,7 @@ export default function App() {
     if (!signer) {
       setAddress("");
       setChainBalance(null);
-      setGearList(saved?.gearList ?? INITIAL_GEAR);
+      setGearList([]);
       return;
     }
     try {
@@ -206,9 +209,16 @@ export default function App() {
   const needsFaucet = Boolean(signer) && liquidCkb < 200 && activeGear.length === 0;
   const needsMint = Boolean(signer) && liquidCkb >= 200 && activeGear.length === 0;
 
+  const stampTimerRef = useRef<number | null>(null);
   const flashStamp = (text: string) => {
+    if (stampTimerRef.current !== null) {
+      window.clearTimeout(stampTimerRef.current);
+    }
     setStampText(text);
-    setTimeout(() => setStampText(null), 1300);
+    stampTimerRef.current = window.setTimeout(() => {
+      setStampText(null);
+      stampTimerRef.current = null;
+    }, 1300);
   };
 
   const startRunOnMap = (mapId?: MapId) => {
@@ -284,7 +294,9 @@ export default function App() {
         setChainBalance((b) =>
           b !== null ? Math.max(0, b - encounter.taxCkb) : null
         );
-        void waitCommitted(signer.client, txHash).then(() => syncWallet());
+        void waitCommitted(signer.client, txHash).then((ok) => {
+          if (ok) void syncWallet();
+        });
       } catch (err) {
         flashStamp("TX CANCELLED");
         setTxBusy(false);
@@ -342,7 +354,9 @@ export default function App() {
         const txHash = await signer.sendTransaction(tx);
         const netReclaimed = target.ckbCapacity - encounter.taxCkb;
         setChainBalance((b) => (b !== null ? b + netReclaimed : null));
-        void waitCommitted(signer.client, txHash).then(() => syncWallet());
+        void waitCommitted(signer.client, txHash).then((ok) => {
+          if (ok) void syncWallet();
+        });
       } catch (err) {
         flashStamp("TX CANCELLED");
         setTxBusy(false);
@@ -436,7 +450,9 @@ export default function App() {
         );
         const txHash = await signer.sendTransaction(tx);
         setChainBalance((b) => (b !== null ? b + target.ckbCapacity : null));
-        void waitCommitted(signer.client, txHash).then(() => syncWallet());
+        void waitCommitted(signer.client, txHash).then((ok) => {
+          if (ok) void syncWallet();
+        });
       } catch (err) {
         flashStamp("SELL CANCELLED");
         console.warn("Sell from stash failed:", err);
@@ -454,17 +470,6 @@ export default function App() {
       list.map((g) => (g.id === gearId ? { ...g, status: "MELTED" } : g))
     );
     flashStamp(`SOLD! +${target.ckbCapacity} CKB`);
-  };
-
-  const handleClaimBounty = () => {
-    if (rep < 500 || taxPool < 200) return;
-    sfx.safeHouse();
-    setRep((r) => r - 500);
-    setTaxPool((p) => p - 200);
-    if (chainBalance === null) {
-      setDemoCkb((c) => c + 200);
-    }
-    flashStamp("BOUNTY +200 CKB!");
   };
 
   const handleMintSpore = async (template: {
@@ -504,7 +509,7 @@ export default function App() {
           ? Math.floor(Number(tx.outputs[0].capacity) / 1e8)
           : template.ckbCapacity;
         const newItem: SporeGear = {
-          id: `spore-${Date.now()}`,
+          id: `onchain-${id}`,
           name: template.name,
           icon: template.icon,
           ckbCapacity: actualCap,
@@ -518,7 +523,9 @@ export default function App() {
         setEquippedId(newItem.id);
         setChainBalance((b) => (b !== null ? Math.max(0, b - actualCap) : null));
         flashStamp(`MINTED! -${actualCap} CKB`);
-        void waitCommitted(signer.client, txHash).then(() => syncWallet());
+        void waitCommitted(signer.client, txHash).then((ok) => {
+          if (ok) void syncWallet();
+        });
       } else {
         if (demoCkb < template.ckbCapacity) return;
         setDemoCkb((c) => c - template.ckbCapacity);
@@ -533,12 +540,12 @@ export default function App() {
         };
         setGearList((l) => [newItem, ...l]);
         setEquippedId(newItem.id);
-        void syncWallet();
       }
       sfx.crate();
       setDrawerOpen(false);
-    } catch {
-      // Cancelled
+    } catch (err) {
+      flashStamp("MINT CANCELLED");
+      console.warn("Mint Spore failed:", err);
     } finally {
       setMinting(false);
     }
@@ -785,7 +792,24 @@ export default function App() {
                     textAlign: "left",
                   }}
                 >
-                  {needsFaucet ? (
+                  {!signer ? (
+                    <div style={{ flex: 1, fontSize: 18, lineHeight: 1.25 }}>
+                      <div className="font-pixel" style={{ fontSize: 8, color: "#E5A93C", marginBottom: 4 }}>
+                        NO WALLET CONNECTED
+                      </div>
+                      Connect a wallet to see your CKB and Spore gear, or jump in
+                      as a guest.
+                      <div style={{ marginTop: 8 }}>
+                        <button
+                          className="btn btn-gold"
+                          style={{ padding: "7px 10px", fontSize: 8 }}
+                          onClick={() => open()}
+                        >
+                          CONNECT WALLET
+                        </button>
+                      </div>
+                    </div>
+                  ) : needsFaucet ? (
                     <div style={{ flex: 1, fontSize: 18, lineHeight: 1.25 }}>
                       <div className="font-pixel" style={{ fontSize: 8, color: "#C83E37", marginBottom: 4 }}>
                         EMPTY WALLET (0 SPORES)

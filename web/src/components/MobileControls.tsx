@@ -126,8 +126,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onMove({ dx: 0, dy: -1 });
               }}
               onTouchEnd={() => onMove({ dx: 0, dy: 0 })}
+              onTouchCancel={() => onMove({ dx: 0, dy: 0 })}
               onMouseDown={() => onMove({ dx: 0, dy: -1 })}
               onMouseUp={() => onMove({ dx: 0, dy: 0 })}
+              onMouseLeave={() => onMove({ dx: 0, dy: 0 })}
             >
               <ArrowIcon dir="up" />
             </button>
@@ -141,8 +143,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onMove({ dx: -1, dy: 0 });
               }}
               onTouchEnd={() => onMove({ dx: 0, dy: 0 })}
+              onTouchCancel={() => onMove({ dx: 0, dy: 0 })}
               onMouseDown={() => onMove({ dx: -1, dy: 0 })}
               onMouseUp={() => onMove({ dx: 0, dy: 0 })}
+              onMouseLeave={() => onMove({ dx: 0, dy: 0 })}
             >
               <ArrowIcon dir="left" />
             </button>
@@ -155,8 +159,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onMove({ dx: 0, dy: 1 });
               }}
               onTouchEnd={() => onMove({ dx: 0, dy: 0 })}
+              onTouchCancel={() => onMove({ dx: 0, dy: 0 })}
               onMouseDown={() => onMove({ dx: 0, dy: 1 })}
               onMouseUp={() => onMove({ dx: 0, dy: 0 })}
+              onMouseLeave={() => onMove({ dx: 0, dy: 0 })}
             >
               <ArrowIcon dir="down" />
             </button>
@@ -169,8 +175,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onMove({ dx: 1, dy: 0 });
               }}
               onTouchEnd={() => onMove({ dx: 0, dy: 0 })}
+              onTouchCancel={() => onMove({ dx: 0, dy: 0 })}
               onMouseDown={() => onMove({ dx: 1, dy: 0 })}
               onMouseUp={() => onMove({ dx: 0, dy: 0 })}
+              onMouseLeave={() => onMove({ dx: 0, dy: 0 })}
             >
               <ArrowIcon dir="right" />
             </button>

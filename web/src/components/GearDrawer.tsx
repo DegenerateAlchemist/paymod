@@ -152,9 +152,9 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                 color: "#B8AEA0",
               }}
             >
-              No Spore items in this wallet yet. Mint a starter{" "}
-              <strong style={{ color: "#E5A93C" }}>BURNER PHONE (200 CKB)</strong>{" "}
-              below!
+              {walletConnected
+                ? "No Spore items in this wallet yet. Mint a starter BURNER PHONE (200 CKB) below."
+                : "Connect a wallet to mint and view your on-chain Spore items."}
             </div>
           )}
           {activeGear.map((g) => {
@@ -267,16 +267,19 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
             className="font-pixel"
             style={{ fontSize: 9, color: "#E5A93C", marginBottom: 10 }}
           >
-            CRAFT NEW RELIC ({walletConnected ? "MINT SPORE ON CKB" : "UNLOCK WITH REP"})
+            {walletConnected
+              ? "MINT NEW SPORE ITEM (CKB)"
+              : "CONNECT WALLET TO MINT SPORE ITEMS"}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {SHOP_TEMPLATES.map((t) => {
               const lockedByRep = rep < t.minRep;
+              const notEnoughCkb = !walletConnected || liquidCkb < t.ckbCapacity;
               return (
                 <button
                   key={t.name}
                   className="btn"
-                  disabled={minting || lockedByRep}
+                  disabled={minting || lockedByRep || notEnoughCkb}
                   onClick={() => onMintSpore(t)}
                 >
                   {lockedByRep
