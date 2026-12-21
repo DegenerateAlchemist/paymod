@@ -1,3 +1,16 @@
+export interface GuardedLockInfo {
+  ownerLockHash: string;
+  modLockHash: string;
+  taxCkb: number;
+  floorCkb: number;
+  timeoutSince: bigint;
+  lockTxHash?: string;
+  outPoint: {
+    txHash: string;
+    index: string;
+  };
+}
+
 export interface SporeGear {
   id: string;
   name: string;
@@ -8,6 +21,11 @@ export interface SporeGear {
   status: "WALLET" | "ON_STREET" | "MELTED";
   sporeId?: string;
   txHash?: string;
+  outPoint?: {
+    txHash: string;
+    index: string;
+  };
+  guard?: GuardedLockInfo;
 }
 
 export type ModSpriteKey =
