@@ -122,6 +122,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
   const canPayCash = liquidCkb >= encounter.taxCkb;
   const missingCash = Math.max(0, encounter.taxCkb - liquidCkb);
   const selectedItem = meltableGear.find((g) => g.id === selectedMeltId);
+  const isGuarded = equippedGear.status === "ON_STREET" && Boolean(equippedGear.guard);
   const sellNet = selectedItem ? selectedItem.ckbCapacity - encounter.taxCkb : 0;
 
   const cardStyle: React.CSSProperties = {
@@ -250,6 +251,20 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
           <span>
             YOU ARE CARRYING: <strong>{equippedGear.name}</strong> worth{" "}
             <strong>{equippedGear.ckbCapacity} CKB</strong>
+            {isGuarded && (
+              <span
+                className="font-pixel"
+                style={{
+                  fontSize: 7,
+                  marginLeft: 8,
+                  padding: "2px 5px",
+                  background: "#121113",
+                  color: "#E5A93C",
+                }}
+              >
+                LOCKED: paymod-street-lock
+              </span>
+            )}
           </span>
         </div>
 
@@ -321,7 +336,11 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                 onClick={onPayMod}
                 style={{ width: "100%" }}
               >
-                {canPayCash ? `PAY ${encounter.taxCkb} CKB` : `NEED ${missingCash} MORE`}
+                {canPayCash
+                  ? isGuarded
+                    ? `PAY_MOD (${encounter.taxCkb} CKB)`
+                    : `PAY ${encounter.taxCkb} CKB`
+                  : `NEED ${missingCash} MORE`}
               </button>
             </div>
 
@@ -385,7 +404,9 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                         opacity: 0.55,
                       }}
                     />
-                    <span style={{ position: "relative" }}>HOLD TO SELL</span>
+                    <span style={{ position: "relative" }}>
+                      {isGuarded ? "HOLD: MELT-TO-PAY" : "HOLD TO SELL"}
+                    </span>
                   </button>
                 </>
               ) : (
@@ -412,7 +433,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                 onClick={() => setBolting(true)}
                 style={{ width: "100%" }}
               >
-                RUN!
+                {isGuarded && surplus > 0 ? "RUN! (POCKET_SHAVE RISK)" : "RUN!"}
               </button>
             </div>
           </div>

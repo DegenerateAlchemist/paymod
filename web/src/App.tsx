@@ -2,9 +2,19 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ccc } from "@ckb-ccc/connector-react";
 import { createSpore, findSporesBySigner, meltSpore } from "@ckb-ccc/spore";
 import { RunSummary, StreetCanvas } from "./game/StreetCanvas";
+import {
+  buildCleanEscapeTx,
+  buildMeltToPayGuardedTx,
+  buildPayModGuardedTx,
+  buildPocketShaveTx,
+  buildRunLockTx,
+  buildTimeoutRescueTx,
+  findGuardedSporesByOwner,
+  pudgeExplorerTx,
+  STREET_LOCK_DEPLOYMENT,
+} from "./game/streetLock";
 
-const MOD_TREASURY_ADDRESS =
-  "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqf0wt678adudgnmevmj6lactvseffvmjmcma4aw0";
+const MOD_TREASURY_ADDRESS = STREET_LOCK_DEPLOYMENT.modTreasuryAddress;
 
 async function waitCommitted(
   client: ccc.Client,
@@ -101,6 +111,12 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [minting, setMinting] = useState<boolean>(false);
   const [sellingId, setSellingId] = useState<string | null>(null);
+  const [rescuingId, setRescuingId] = useState<string | null>(null);
+  const [lockingRun, setLockingRun] = useState<boolean>(false);
+  const [tipBlock, setTipBlock] = useState<bigint | null>(null);
+  const [lastTx, setLastTx] = useState<{ label: string; hash: string } | null>(
+    null
+  );
   const [txBusy, setTxBusy] = useState<boolean>(false);
   const [muted, setMutedState] = useState<boolean>(isMuted());
   const [dpadDir, setDpadDir] = useState<{ dx: number; dy: number }>({
@@ -135,8 +151,11 @@ export default function App() {
     try {
       const addr = await signer.getRecommendedAddress();
       const bal = await signer.getBalance();
+      const ownerLock = (await signer.getRecommendedAddressObj()).script;
+      const tip = BigInt((await signer.client.getTip()).toString());
       setAddress(addr);
       setChainBalance(Math.floor(Number(bal) / 1e8));
+      setTipBlock(tip);
 
       const onChainSpores: SporeGear[] = [];
       for await (const item of findSporesBySigner({
@@ -176,12 +195,27 @@ export default function App() {
           status: "WALLET",
           sporeId,
           txHash: item.cell.outPoint.txHash,
+          outPoint: {
+            txHash: item.cell.outPoint.txHash,
+            index: item.cell.outPoint.index.toString(),
+          },
         });
       }
 
-      setGearList(onChainSpores);
+      let guardedSpores: SporeGear[] = [];
+      try {
+        guardedSpores = await findGuardedSporesByOwner(
+          signer.client,
+          ownerLock.hash()
+        );
+      } catch (err) {
+        console.warn("Guarded spore scan failed:", err);
+      }
+
+      const merged = [...guardedSpores, ...onChainSpores];
+      setGearList(merged);
       setEquippedId((prev) =>
-        onChainSpores.some((g) => g.id === prev) ? prev : onChainSpores[0]?.id ?? ""
+        merged.some((g) => g.id === prev) ? prev : merged[0]?.id ?? ""
       );
     } catch {
       // Ignore transient RPC errors
@@ -204,7 +238,10 @@ export default function App() {
       multiplier: 1,
       status: "WALLET",
     };
-  const meltableGear = activeGear.filter((g) => g.id !== equippedGear.id);
+  const meltableGear =
+    equippedGear.status === "ON_STREET" && equippedGear.guard
+      ? activeGear
+      : activeGear.filter((g) => g.id !== equippedGear.id);
   const liquidCkb = chainBalance !== null ? chainBalance : demoCkb;
   const needsFaucet = Boolean(signer) && liquidCkb < 200 && activeGear.length === 0;
   const needsMint = Boolean(signer) && liquidCkb >= 200 && activeGear.length === 0;
@@ -229,6 +266,59 @@ export default function App() {
     setLastSummary(null);
     setRunKey((k) => k + 1);
     setRunning(true);
+  };
+
+  const handleLockAndStart = async () => {
+    if (lockingRun || !signer) {
+      startRunOnMap();
+      return;
+    }
+    if (equippedGear.status === "ON_STREET" && equippedGear.guard) {
+      startRunOnMap();
+      return;
+    }
+    if (!equippedGear.outPoint) {
+      startRunOnMap();
+      return;
+    }
+    setLockingRun(true);
+    try {
+      const { tx, guard } = await buildRunLockTx({
+        signer,
+        sporeCellOutPoint: equippedGear.outPoint,
+        taxCkb: activeMap.taxCkb,
+        floorCkb: equippedGear.floorCkb,
+      });
+      const txHash = await signer.sendTransaction(tx);
+      const updatedGuard = {
+        ...guard,
+        lockTxHash: txHash,
+        outPoint: { txHash, index: "0" },
+      };
+      setGearList((list) =>
+        list.map((g) =>
+          g.id === equippedGear.id
+            ? {
+                ...g,
+                status: "ON_STREET",
+                txHash,
+                guard: updatedGuard,
+              }
+            : g
+        )
+      );
+      setLastTx({ label: "RUN_LOCK", hash: txHash });
+      flashStamp("LOCKED ON-CHAIN!");
+      void waitCommitted(signer.client, txHash).then((ok) => {
+        if (ok) void syncWallet();
+      });
+      startRunOnMap();
+    } catch (err) {
+      flashStamp("LOCK CANCELLED");
+      console.warn("Run lock tx failed:", err);
+    } finally {
+      setLockingRun(false);
+    }
   };
 
   const handleNextTurf = () => {
@@ -276,24 +366,51 @@ export default function App() {
     if (signer) {
       setTxBusy(true);
       try {
-        const { script: modLock } = await ccc.Address.fromString(
-          MOD_TREASURY_ADDRESS,
-          signer.client
-        );
-        const tx = ccc.Transaction.from({
-          outputs: [
-            {
-              lock: modLock,
-              capacity: BigInt(encounter.taxCkb) * 100_000_000n,
-            },
-          ],
-        });
-        await tx.completeInputsByCapacity(signer);
-        await tx.completeFeeBy(signer, 1000);
+        const isGuarded =
+          equippedGear.status === "ON_STREET" && Boolean(equippedGear.guard);
+        let tx: ccc.Transaction;
+        if (isGuarded) {
+          tx = await buildPayModGuardedTx({
+            signer,
+            gear: equippedGear,
+            taxCkb: encounter.taxCkb,
+          });
+        } else {
+          const { script: modLock } = await ccc.Address.fromString(
+            MOD_TREASURY_ADDRESS,
+            signer.client
+          );
+          tx = ccc.Transaction.from({
+            outputs: [
+              {
+                lock: modLock,
+                capacity: BigInt(encounter.taxCkb) * 100_000_000n,
+              },
+            ],
+          });
+          await tx.completeInputsByCapacity(signer);
+          await tx.completeFeeBy(signer, 1000);
+        }
         const txHash = await signer.sendTransaction(tx);
+        setLastTx({ label: isGuarded ? "PAY_MOD" : "TAX_PAY", hash: txHash });
         setChainBalance((b) =>
           b !== null ? Math.max(0, b - encounter.taxCkb) : null
         );
+        if (isGuarded) {
+          setGearList((list) =>
+            list.map((g) =>
+              g.id === equippedGear.id
+                ? {
+                    ...g,
+                    status: "WALLET",
+                    txHash,
+                    outPoint: { txHash, index: "0" },
+                    guard: undefined,
+                  }
+                : g
+            )
+          );
+        }
         void waitCommitted(signer.client, txHash).then((ok) => {
           if (ok) void syncWallet();
         });
@@ -328,30 +445,46 @@ export default function App() {
     if (signer && target.sporeId) {
       setTxBusy(true);
       try {
-        const { script: modLock } = await ccc.Address.fromString(
-          MOD_TREASURY_ADDRESS,
-          signer.client
-        );
-        const { tx } = await meltSpore({
-          signer: signer as unknown as Parameters<typeof meltSpore>[0]["signer"],
-          id: target.sporeId,
-          tx: {
-            outputs: [
-              {
-                lock: modLock,
-                capacity: BigInt(encounter.taxCkb) * 100_000_000n,
-              },
-            ],
-          },
+        const isGuarded =
+          target.status === "ON_STREET" && Boolean(target.guard);
+        let txHash: string;
+        if (isGuarded) {
+          const tx = await buildMeltToPayGuardedTx({
+            signer,
+            gear: target,
+            taxCkb: encounter.taxCkb,
+          });
+          txHash = await signer.sendTransaction(tx);
+        } else {
+          const { script: modLock } = await ccc.Address.fromString(
+            MOD_TREASURY_ADDRESS,
+            signer.client
+          );
+          const { tx } = await meltSpore({
+            signer: signer as unknown as Parameters<typeof meltSpore>[0]["signer"],
+            id: target.sporeId,
+            tx: {
+              outputs: [
+                {
+                  lock: modLock,
+                  capacity: BigInt(encounter.taxCkb) * 100_000_000n,
+                },
+              ],
+            },
+          });
+          await tx.completeInputsByCapacity(
+            signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+          );
+          await tx.completeFeeBy(
+            signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+            1000
+          );
+          txHash = await signer.sendTransaction(tx);
+        }
+        setLastTx({
+          label: isGuarded ? "MELT_TO_PAY" : "MELT_PAY",
+          hash: txHash,
         });
-        await tx.completeInputsByCapacity(
-          signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
-        );
-        await tx.completeFeeBy(
-          signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
-          1000
-        );
-        const txHash = await signer.sendTransaction(tx);
         const netReclaimed = target.ckbCapacity - encounter.taxCkb;
         setChainBalance((b) => (b !== null ? b + netReclaimed : null));
         void waitCommitted(signer.client, txHash).then((ok) => {
@@ -386,7 +519,7 @@ export default function App() {
     flashStamp(`SOLD! +${netReclaimed} CKB`);
   };
 
-  const handleBoltResult = (escaped: boolean) => {
+  const handleBoltResult = async (escaped: boolean) => {
     if (!encounter) return;
     if (escaped) {
       sfx.safeHouse();
@@ -397,11 +530,63 @@ export default function App() {
       setEncounter(null);
       flashStamp("ESCAPED! +150 REP");
     } else {
-      sfx.robbed();
       const surplus = Math.max(
         0,
         equippedGear.ckbCapacity - equippedGear.floorCkb
       );
+      if (
+        signer &&
+        equippedGear.status === "ON_STREET" &&
+        equippedGear.guard &&
+        surplus > 0
+      ) {
+        setTxBusy(true);
+        try {
+          const { tx, surplusCkb } = await buildPocketShaveTx({
+            signer,
+            gear: equippedGear,
+          });
+          const txHash = await signer.sendTransaction(tx);
+          setLastTx({ label: "POCKET_SHAVE", hash: txHash });
+          setGearList((list) =>
+            list.map((g) =>
+              g.id === equippedGear.id
+                ? {
+                    ...g,
+                    ckbCapacity: g.floorCkb,
+                    status: "WALLET",
+                    txHash,
+                    outPoint: { txHash, index: "0" },
+                    guard: undefined,
+                  }
+                : g
+            )
+          );
+          setTaxPool((p) => p + surplusCkb);
+          setFloatSignal({
+            text: `-${surplusCkb} CKB`,
+            color: "#C83E37",
+            ts: Date.now(),
+          });
+          flashStamp(`POCKET_SHAVE -${surplusCkb} CKB`);
+          void waitCommitted(signer.client, txHash).then((ok) => {
+            if (ok) void syncWallet();
+          });
+        } catch (err) {
+          flashStamp("SHAVE TX CANCELLED");
+          console.warn("Pocket shave tx failed:", err);
+          setTxBusy(false);
+          return;
+        } finally {
+          setTxBusy(false);
+        }
+        sfx.robbed();
+        setStunModSignal({ modId: encounter.modId, ts: Date.now() });
+        setEncounter(null);
+        return;
+      }
+
+      sfx.robbed();
       setStunModSignal({ modId: encounter.modId, ts: Date.now() });
       if (surplus > 0) {
         setGearList((list) =>
@@ -426,6 +611,59 @@ export default function App() {
         flashStamp(`LOST ${REP_PENALTY} REP!`);
       }
       setEncounter(null);
+    }
+  };
+
+  const handleTimeoutRescue = async (gearId: string) => {
+    if (!signer || rescuingId || minting) return;
+    const target = gearList.find((g) => g.id === gearId);
+    if (!target || !target.guard) return;
+    setRescuingId(gearId);
+    try {
+      const tx = await buildTimeoutRescueTx({ signer, gear: target });
+      const txHash = await signer.sendTransaction(tx);
+      setLastTx({ label: "TIMEOUT_RESCUE", hash: txHash });
+      setGearList((list) =>
+        list.map((g) =>
+          g.id === gearId
+            ? {
+                ...g,
+                status: "WALLET",
+                txHash,
+                outPoint: { txHash, index: "0" },
+                guard: undefined,
+              }
+            : g
+        )
+      );
+      flashStamp("RESCUED ON-CHAIN!");
+      void waitCommitted(signer.client, txHash).then((ok) => {
+        if (ok) void syncWallet();
+      });
+    } catch (err) {
+      flashStamp("RESCUE NOT READY");
+      console.warn("Timeout rescue failed:", err);
+    } finally {
+      setRescuingId(null);
+    }
+  };
+
+  const handleCopyCleanEscape = async () => {
+    if (!signer || !equippedGear.guard || txBusy) return;
+    setTxBusy(true);
+    try {
+      const tx = await buildCleanEscapeTx({ signer, gear: equippedGear });
+      const signed = await signer.signOnlyTransaction(tx);
+      const json = JSON.stringify(signed, (_, v) =>
+        typeof v === "bigint" ? v.toString() : v
+      );
+      await navigator.clipboard.writeText(json);
+      flashStamp("CLEAN_ESCAPE TX COPIED!");
+    } catch (err) {
+      flashStamp("ESCAPE TX CANCELLED");
+      console.warn("Clean escape tx build failed:", err);
+    } finally {
+      setTxBusy(false);
     }
   };
 
@@ -685,6 +923,51 @@ export default function App() {
                     TOTAL EARNED: <strong style={{ color: "#E5A93C" }}>+{lastSummary.totalRep} REP</strong>
                   </div>
                 </div>
+                {equippedGear.status === "ON_STREET" && equippedGear.guard && (
+                  <div
+                    style={{
+                      background: "#1B191D",
+                      color: "#F2E8D5",
+                      border: "2px solid #E5A93C",
+                      padding: "8px 10px",
+                      marginBottom: 10,
+                      fontSize: 16,
+                      textAlign: "left",
+                    }}
+                  >
+                    <div
+                      className="font-pixel"
+                      style={{ fontSize: 7, color: "#E5A93C", marginBottom: 4 }}
+                    >
+                      GUARDED ON-CHAIN (paymod-street-lock)
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                      <button
+                        className="btn btn-gold"
+                        disabled={txBusy}
+                        style={{ padding: "6px 8px", fontSize: 8 }}
+                        onClick={() => void handleCopyCleanEscape()}
+                      >
+                        COPY CLEAN_ESCAPE TX
+                      </button>
+                      <button
+                        className="btn btn-paper"
+                        disabled={
+                          Boolean(rescuingId) ||
+                          tipBlock === null ||
+                          tipBlock < equippedGear.guard.timeoutSince
+                        }
+                        style={{ padding: "6px 8px", fontSize: 8 }}
+                        onClick={() => void handleTimeoutRescue(equippedGear.id)}
+                      >
+                        {tipBlock !== null &&
+                        tipBlock >= equippedGear.guard.timeoutSince
+                          ? "TIMEOUT_RESCUE"
+                          : `RESCUE @ ${equippedGear.guard.timeoutSince.toString()}`}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
                     className="btn btn-gold start-card-btn"
@@ -889,13 +1172,38 @@ export default function App() {
                     </>
                   )}
                 </div>
-                <button
-                  className="btn btn-gold start-card-btn"
-                  style={{ width: "100%", padding: "14px" }}
-                  onClick={() => startRunOnMap()}
-                >
-                  [ HIT THE STREETS ]
-                </button>
+                {signer && equippedGear.outPoint && equippedGear.status === "WALLET" ? (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      className="btn btn-gold start-card-btn"
+                      disabled={lockingRun}
+                      style={{ flex: 1, padding: "14px" }}
+                      onClick={() => void handleLockAndStart()}
+                    >
+                      {lockingRun
+                        ? "[ LOCKING SPORE... ]"
+                        : "[ LOCK & HIT THE STREETS ]"}
+                    </button>
+                    <button
+                      className="btn btn-paper start-card-btn"
+                      disabled={lockingRun}
+                      style={{ padding: "14px 12px" }}
+                      onClick={() => startRunOnMap()}
+                    >
+                      FREE RUN
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="btn btn-gold start-card-btn"
+                    style={{ width: "100%", padding: "14px" }}
+                    onClick={() => startRunOnMap()}
+                  >
+                    {equippedGear.status === "ON_STREET"
+                      ? "[ CONTINUE GUARDED RUN ]"
+                      : "[ HIT THE STREETS ]"}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -945,6 +1253,38 @@ export default function App() {
         />
       )}
 
+      {/* LATEST ON-CHAIN TX */}
+      {lastTx && (
+        <div
+          style={{
+            marginTop: 6,
+            padding: "5px 10px",
+            background: "#1B191D",
+            border: "2px solid #2A2730",
+            fontSize: 16,
+            color: "#F2E8D5",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <span>
+            LAST TX: <strong style={{ color: "#E5A93C" }}>{lastTx.label}</strong>{" "}
+            ({lastTx.hash.slice(0, 10)}..{lastTx.hash.slice(-6)})
+          </span>
+          <a
+            href={pudgeExplorerTx(lastTx.hash)}
+            target="_blank"
+            rel="noreferrer"
+            className="font-pixel"
+            style={{ fontSize: 8, color: "#E5A93C", textDecoration: "none" }}
+          >
+            EXPLORER -&gt;
+          </a>
+        </div>
+      )}
+
       {/* STASH / SPORE LOCKER */}
       {drawerOpen && (
         <GearDrawer
@@ -953,13 +1293,16 @@ export default function App() {
           rep={rep}
           liquidCkb={liquidCkb}
           walletConnected={Boolean(signer)}
+          tipBlock={tipBlock}
           minting={minting}
           sellingId={sellingId}
+          rescuingId={rescuingId}
           onEquip={(id) => {
             setEquippedId(id);
             setDrawerOpen(false);
           }}
           onSellItem={handleSellFromStash}
+          onRescueItem={(id) => void handleTimeoutRescue(id)}
           onRefresh={() => void syncWallet()}
           onMintSpore={handleMintSpore}
           onClose={() => setDrawerOpen(false)}

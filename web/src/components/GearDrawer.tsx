@@ -8,10 +8,13 @@ interface GearDrawerProps {
   rep: number;
   liquidCkb: number;
   walletConnected: boolean;
+  tipBlock: bigint | null;
   minting: boolean;
   sellingId: string | null;
+  rescuingId: string | null;
   onEquip: (id: string) => void;
   onSellItem: (id: string) => void;
+  onRescueItem: (id: string) => void;
   onRefresh: () => void;
   onMintSpore: (template: {
     name: string;
@@ -52,10 +55,13 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
   rep,
   liquidCkb,
   walletConnected,
+  tipBlock,
   minting,
   sellingId,
+  rescuingId,
   onEquip,
   onSellItem,
+  onRescueItem,
   onRefresh,
   onMintSpore,
   onClose,
@@ -160,6 +166,14 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
           {activeGear.map((g) => {
             const isEquipped = g.id === equippedId;
             const isFlipped = flippedId === g.id;
+            const isGuarded = g.status === "ON_STREET" && Boolean(g.guard);
+            const blocksLeft =
+              isGuarded && g.guard && tipBlock !== null
+                ? g.guard.timeoutSince > tipBlock
+                  ? Number(g.guard.timeoutSince - tipBlock)
+                  : 0
+                : null;
+            const canRescue = isGuarded && blocksLeft === 0;
             return (
               <div
                 key={g.id}
@@ -229,6 +243,22 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                       <div style={{ fontSize: 20, fontWeight: 700, color: "#C83E37" }}>
                         {g.ckbCapacity} CKB
                       </div>
+                      {isGuarded && (
+                        <div
+                          className="font-pixel"
+                          style={{
+                            fontSize: 7,
+                            marginTop: 4,
+                            color: canRescue ? "#3E7B4F" : "#C83E37",
+                          }}
+                        >
+                          {canRescue
+                            ? "GUARDED: RESCUE READY"
+                            : blocksLeft !== null
+                            ? `GUARDED: ${blocksLeft} BLKS`
+                            : "GUARDED: ON-STREET"}
+                        </div>
+                      )}
                     </div>
                   </>
                 )}
@@ -244,17 +274,36 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                   >
                     {isEquipped ? "EQUIPPED" : "EQUIP"}
                   </button>
-                  <button
-                    className="btn btn-crimson"
-                    disabled={Boolean(sellingId) || minting}
-                    style={{ padding: "6px 8px" }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSellItem(g.id);
-                    }}
-                  >
-                    {sellingId === g.id ? "..." : "SELL"}
-                  </button>
+                  {isGuarded ? (
+                    <button
+                      className={`btn ${canRescue ? "btn-gold" : "btn-paper"}`}
+                      disabled={!canRescue || Boolean(rescuingId) || minting}
+                      style={{ padding: "6px 8px" }}
+                      title={
+                        canRescue
+                          ? "Trigger permissionless TIMEOUT_RESCUE"
+                          : `Wait until block ${g.guard?.timeoutSince.toString()}`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRescueItem(g.id);
+                      }}
+                    >
+                      {rescuingId === g.id ? "..." : "RESCUE"}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn btn-crimson"
+                      disabled={Boolean(sellingId) || minting}
+                      style={{ padding: "6px 8px" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSellItem(g.id);
+                      }}
+                    >
+                      {sellingId === g.id ? "..." : "SELL"}
+                    </button>
+                  )}
                 </div>
               </div>
             );
