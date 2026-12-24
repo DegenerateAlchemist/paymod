@@ -1,5 +1,5 @@
 import { ccc } from "@ckb-ccc/connector-react";
-import { getSporeScriptInfos } from "@ckb-ccc/spore";
+import { meltSpore, transferSpore } from "@ckb-ccc/spore";
 import { GuardedLockInfo, SporeGear } from "./types";
 
 export const STREET_LOCK_DEPLOYMENT = {
@@ -87,25 +87,6 @@ export function decodeStreetLockArgs(argsHex: string): {
 
 export function pudgeExplorerTx(txHash: string): string {
   return `https://pudge.explorer.nervos.org/transaction/${txHash}`;
-}
-
-async function getSporeCellDeps(
-  client: ccc.Client,
-  typeScript: ccc.Script
-): Promise<ccc.CellDepLike[]> {
-  const infos = getSporeScriptInfos(client);
-  for (const info of Object.values(infos)) {
-    if (
-      info &&
-      ccc.hexFrom(info.codeHash).toLowerCase() ===
-        typeScript.codeHash.toLowerCase()
-    ) {
-      return info.cellDeps.map((d) => d.cellDep);
-    }
-  }
-  throw new Error(
-    `Could not resolve Spore cellDeps for type ${typeScript.codeHash}`
-  );
 }
 
 async function findFirstPlainCell(signer: ccc.Signer): Promise<ccc.Cell> {
@@ -254,6 +235,7 @@ export async function buildRunLockTx(params: {
   if (!sporeCell || !sporeCell.cellOutput.type) {
     throw new Error("Spore cell not found on-chain.");
   }
+  const sporeId = sporeCell.cellOutput.type.args;
 
   const guardLock = buildStreetLockScript({
     ownerLockHash: ownerLock.hash(),
@@ -262,31 +244,27 @@ export async function buildRunLockTx(params: {
     timeoutSince,
   });
 
-  const sporeDeps = await getSporeCellDeps(client, sporeCell.cellOutput.type);
-  const tx = ccc.Transaction.from({
-    cellDeps: sporeDeps,
-    inputs: [sporeCell],
-    outputs: [
-      {
-        lock: guardLock,
-        type: sporeCell.cellOutput.type,
-        capacity: sporeCell.cellOutput.capacity,
-      },
-    ],
-    outputsData: [sporeCell.outputData],
+  const { tx } = await transferSpore({
+    signer: signer as unknown as Parameters<typeof transferSpore>[0]["signer"],
+    id: sporeId,
+    to: guardLock,
   });
 
-  // Ensure capacity covers the larger 88-byte lock args if needed
-  const minCap = BigInt(tx.outputs[0].occupiedSize) * CKB;
-  if (tx.outputs[0].capacity < minCap) {
-    tx.outputs[0].capacity = minCap;
+  const desiredCap = sporeCell.cellOutput.capacity;
+  if (tx.outputs[0] && tx.outputs[0].capacity < desiredCap) {
+    tx.outputs[0].capacity = desiredCap;
   }
 
-  await tx.completeInputsByCapacity(signer);
-  await tx.completeFeeBy(signer, 1000);
+  await tx.completeInputsByCapacity(
+    signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+  );
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1000
+  );
 
   return {
-    tx,
+    tx: tx as unknown as ccc.Transaction,
     guard: {
       ownerLockHash: ownerLock.hash(),
       modLockHash: STREET_LOCK_DEPLOYMENT.modTreasuryLockHash,
@@ -314,30 +292,37 @@ export async function buildPayModGuardedTx(params: {
   if (!guardedCell.cellOutput.type) {
     throw new Error("Guarded cell is missing its Spore type script.");
   }
-  const sporeDeps = await getSporeCellDeps(client, guardedCell.cellOutput.type);
+  const sporeId = guardedCell.cellOutput.type.args;
   const payShannons = BigInt(Math.max(taxCkb, gear.guard?.taxCkb ?? taxCkb)) * CKB;
 
-  const tx = ccc.Transaction.from({
-    cellDeps: [...sporeDeps, STREET_LOCK_CODE_DEP],
-    inputs: [guardedCell],
-    outputs: [
-      {
-        lock: ownerLock,
-        type: guardedCell.cellOutput.type,
-        capacity: guardedCell.cellOutput.capacity,
-      },
-      {
-        lock: modLock,
-        capacity: payShannons,
-      },
-    ],
-    outputsData: [guardedCell.outputData, "0x"],
+  const { tx } = await transferSpore({
+    signer: signer as unknown as Parameters<typeof transferSpore>[0]["signer"],
+    id: sporeId,
+    to: ownerLock,
+    tx: {
+      cellDeps: [STREET_LOCK_CODE_DEP],
+      outputs: [
+        {
+          lock: modLock,
+          capacity: payShannons,
+        },
+      ],
+    },
   });
 
-  await ensureOwnerInput(tx, signer, ownerLock.hash());
-  await tx.completeInputsByCapacity(signer);
-  await tx.completeFeeBy(signer, 1000);
-  return tx;
+  if (tx.outputs[0] && tx.outputs[0].capacity < guardedCell.cellOutput.capacity) {
+    tx.outputs[0].capacity = guardedCell.cellOutput.capacity;
+  }
+
+  await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
+  await tx.completeInputsByCapacity(
+    signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+  );
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1000
+  );
+  return tx as unknown as ccc.Transaction;
 }
 
 export async function buildMeltToPayGuardedTx(params: {
@@ -356,25 +341,32 @@ export async function buildMeltToPayGuardedTx(params: {
   if (!guardedCell.cellOutput.type) {
     throw new Error("Guarded cell is missing its Spore type script.");
   }
-  const sporeDeps = await getSporeCellDeps(client, guardedCell.cellOutput.type);
+  const sporeId = guardedCell.cellOutput.type.args;
   const payShannons = BigInt(Math.max(taxCkb, gear.guard?.taxCkb ?? taxCkb)) * CKB;
 
-  const tx = ccc.Transaction.from({
-    cellDeps: [...sporeDeps, STREET_LOCK_CODE_DEP],
-    inputs: [guardedCell],
-    outputs: [
-      {
-        lock: modLock,
-        capacity: payShannons,
-      },
-    ],
-    outputsData: ["0x"],
+  const { tx } = await meltSpore({
+    signer: signer as unknown as Parameters<typeof meltSpore>[0]["signer"],
+    id: sporeId,
+    tx: {
+      cellDeps: [STREET_LOCK_CODE_DEP],
+      outputs: [
+        {
+          lock: modLock,
+          capacity: payShannons,
+        },
+      ],
+    },
   });
 
-  await ensureOwnerInput(tx, signer, ownerLock.hash());
-  await tx.completeInputsByCapacity(signer);
-  await tx.completeFeeBy(signer, 1000);
-  return tx;
+  await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
+  await tx.completeInputsByCapacity(
+    signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+  );
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1000
+  );
+  return tx as unknown as ccc.Transaction;
 }
 
 export async function buildPocketShaveTx(params: {
@@ -392,6 +384,7 @@ export async function buildPocketShaveTx(params: {
   if (!guardedCell.cellOutput.type) {
     throw new Error("Guarded cell is missing its Spore type script.");
   }
+  const sporeId = guardedCell.cellOutput.type.args;
 
   const floorShannons = BigInt(gear.guard?.floorCkb ?? gear.floorCkb) * CKB;
   const inCap = guardedCell.cellOutput.capacity;
@@ -399,29 +392,38 @@ export async function buildPocketShaveTx(params: {
     throw new Error("Cell is already at its minimum floor; nothing to shave.");
   }
   const surplus = inCap - floorShannons;
-  const sporeDeps = await getSporeCellDeps(client, guardedCell.cellOutput.type);
 
-  const tx = ccc.Transaction.from({
-    cellDeps: [...sporeDeps, STREET_LOCK_CODE_DEP],
-    inputs: [guardedCell],
-    outputs: [
-      {
-        lock: ownerLock,
-        type: guardedCell.cellOutput.type,
-        capacity: floorShannons,
-      },
-      {
-        lock: modLock,
-        capacity: surplus,
-      },
-    ],
-    outputsData: [guardedCell.outputData, "0x"],
+  const { tx } = await transferSpore({
+    signer: signer as unknown as Parameters<typeof transferSpore>[0]["signer"],
+    id: sporeId,
+    to: ownerLock,
+    tx: {
+      cellDeps: [STREET_LOCK_CODE_DEP],
+      outputs: [
+        {
+          lock: modLock,
+          capacity: surplus,
+        },
+      ],
+    },
   });
 
-  await ensureOwnerInput(tx, signer, ownerLock.hash());
-  await tx.completeInputsByCapacity(signer);
-  await tx.completeFeeBy(signer, 1000);
-  return { tx, surplusCkb: Math.floor(Number(surplus) / 1e8) };
+  if (tx.outputs[0]) {
+    tx.outputs[0].capacity = floorShannons;
+  }
+
+  await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
+  await tx.completeInputsByCapacity(
+    signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+  );
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1000
+  );
+  return {
+    tx: tx as unknown as ccc.Transaction,
+    surplusCkb: Math.floor(Number(surplus) / 1e8),
+  };
 }
 
 export async function buildTimeoutRescueTx(params: {
@@ -438,30 +440,31 @@ export async function buildTimeoutRescueTx(params: {
   if (!guardedCell.cellOutput.type) {
     throw new Error("Guarded cell is missing its Spore type script.");
   }
-  const sporeDeps = await getSporeCellDeps(client, guardedCell.cellOutput.type);
+  const sporeId = guardedCell.cellOutput.type.args;
 
-  const tx = ccc.Transaction.from({
-    cellDeps: [...sporeDeps, STREET_LOCK_CODE_DEP],
-    inputs: [
-      {
-        ...guardedCell,
-        since: gear.guard.timeoutSince,
-      },
-    ],
-    outputs: [
-      {
-        lock: ownerLock,
-        type: guardedCell.cellOutput.type,
-        capacity: guardedCell.cellOutput.capacity,
-      },
-    ],
-    outputsData: [guardedCell.outputData],
+  const { tx } = await transferSpore({
+    signer: signer as unknown as Parameters<typeof transferSpore>[0]["signer"],
+    id: sporeId,
+    to: ownerLock,
+    tx: {
+      cellDeps: [STREET_LOCK_CODE_DEP],
+    },
   });
 
-  await ensureOwnerInput(tx, signer, ownerLock.hash());
-  await tx.completeInputsByCapacity(signer);
-  await tx.completeFeeBy(signer, 1000);
-  return tx;
+  if (tx.outputs[0] && tx.outputs[0].capacity < guardedCell.cellOutput.capacity) {
+    tx.outputs[0].capacity = guardedCell.cellOutput.capacity;
+  }
+  tx.inputs[0].since = gear.guard.timeoutSince;
+
+  await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
+  await tx.completeInputsByCapacity(
+    signer as unknown as Parameters<typeof tx.completeInputsByCapacity>[0]
+  );
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1000
+  );
+  return tx as unknown as ccc.Transaction;
 }
 
 export async function buildCleanEscapeTx(params: {
@@ -475,22 +478,25 @@ export async function buildCleanEscapeTx(params: {
   if (!guardedCell.cellOutput.type) {
     throw new Error("Guarded cell is missing its Spore type script.");
   }
-  const sporeDeps = await getSporeCellDeps(client, guardedCell.cellOutput.type);
+  const sporeId = guardedCell.cellOutput.type.args;
 
-  const tx = ccc.Transaction.from({
-    cellDeps: [...sporeDeps, STREET_LOCK_CODE_DEP],
-    inputs: [guardedCell],
-    outputs: [
-      {
-        lock: ownerLock,
-        type: guardedCell.cellOutput.type,
-        capacity: guardedCell.cellOutput.capacity,
-      },
-    ],
-    outputsData: [guardedCell.outputData],
+  const { tx } = await transferSpore({
+    signer: signer as unknown as Parameters<typeof transferSpore>[0]["signer"],
+    id: sporeId,
+    to: ownerLock,
+    tx: {
+      cellDeps: [STREET_LOCK_CODE_DEP],
+    },
   });
 
-  await ensureOwnerInput(tx, signer, ownerLock.hash());
-  await tx.completeFeeBy(signer, 1500);
-  return tx;
+  if (tx.outputs[0] && tx.outputs[0].capacity < guardedCell.cellOutput.capacity) {
+    tx.outputs[0].capacity = guardedCell.cellOutput.capacity;
+  }
+
+  await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
+  await tx.completeFeeBy(
+    signer as unknown as Parameters<typeof tx.completeFeeBy>[0],
+    1500
+  );
+  return tx as unknown as ccc.Transaction;
 }
