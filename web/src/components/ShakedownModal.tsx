@@ -46,11 +46,17 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
   onMeltToPay,
   onBoltResult,
 }) => {
-  const [meltProgress, setMeltProgress] = useState(0);
+  const [confirmMelt, setConfirmMelt] = useState(false);
   const [selectedMeltId, setSelectedMeltId] = useState<string>(
     meltableGear[0]?.id ?? ""
   );
-  const meltTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!meltableGear.some((g) => g.id === selectedMeltId)) {
+      setSelectedMeltId(meltableGear[0]?.id ?? "");
+      setConfirmMelt(false);
+    }
+  }, [meltableGear, selectedMeltId]);
 
   // Reflex timing bar state for BOLT
   const [bolting, setBolting] = useState(false);
@@ -81,28 +87,14 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [bolting]);
 
-  const startHoldMelt = () => {
+  const handleMeltClick = () => {
     if (!selectedMeltId || busy) return;
-    const start = performance.now();
-    const tick = () => {
-      const pct = Math.min(100, ((performance.now() - start) / 1100) * 100);
-      setMeltProgress(pct);
-      if (pct >= 100) {
-        stopHoldMelt();
-        onMeltToPay(selectedMeltId);
-      } else {
-        meltTimerRef.current = requestAnimationFrame(tick);
-      }
-    };
-    meltTimerRef.current = requestAnimationFrame(tick);
-  };
-
-  const stopHoldMelt = () => {
-    if (meltTimerRef.current) {
-      cancelAnimationFrame(meltTimerRef.current);
-      meltTimerRef.current = null;
+    if (!confirmMelt) {
+      setConfirmMelt(true);
+      return;
     }
-    setMeltProgress(0);
+    setConfirmMelt(false);
+    onMeltToPay(selectedMeltId);
   };
 
   const handleStopBolt = () => {
@@ -119,11 +111,15 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
       : equippedGear.ckbCapacity === 0
       ? `${REP_PENALTY} REP (you are running empty-handed)`
       : `${REP_PENALTY} REP (your ${equippedGear.name} is at its ${equippedGear.ckbCapacity} CKB base floor)`;
-  const canPayCash = liquidCkb >= encounter.taxCkb;
-  const missingCash = Math.max(0, encounter.taxCkb - liquidCkb);
-  const selectedItem = meltableGear.find((g) => g.id === selectedMeltId);
   const isGuarded = equippedGear.status === "ON_STREET" && Boolean(equippedGear.guard);
-  const sellNet = selectedItem ? selectedItem.ckbCapacity - encounter.taxCkb : 0;
+  const effectiveTaxCkb = Math.max(
+    encounter.taxCkb,
+    equippedGear.guard?.taxCkb ?? encounter.taxCkb
+  );
+  const canPayCash = liquidCkb >= effectiveTaxCkb;
+  const missingCash = Math.max(0, effectiveTaxCkb - liquidCkb);
+  const selectedItem = meltableGear.find((g) => g.id === selectedMeltId);
+  const sellNet = selectedItem ? selectedItem.ckbCapacity - effectiveTaxCkb : 0;
 
   const cardStyle: React.CSSProperties = {
     border: "3px solid #121113",
@@ -150,7 +146,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
       }}
     >
       <div
-        className={`retro-paper ${meltProgress > 0 ? "shaking" : ""}`}
+        className={`retro-paper ${confirmMelt ? "shaking" : ""}`}
         style={{
           width: "100%",
           maxWidth: 760,
@@ -231,7 +227,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
           }}
         >
           <span>
-            THEY WANT: <strong style={{ color: "#C83E37" }}>{encounter.taxCkb} CKB</strong>
+            THEY WANT: <strong style={{ color: "#C83E37" }}>{effectiveTaxCkb} CKB</strong>
           </span>
           <span>
             YOU HAVE: <strong style={{ color: canPayCash ? "#3E7B4F" : "#C83E37" }}>{liquidCkb} CKB</strong>
@@ -327,7 +323,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                 PAY UP
               </div>
               <div style={{ fontSize: 19, lineHeight: 1.2, flex: 1 }}>
-                Hand over <strong>{encounter.taxCkb} CKB</strong>. You walk
+                Hand over <strong>{effectiveTaxCkb} CKB</strong>. You walk
                 free and keep every item.
               </div>
               <button
@@ -338,8 +334,8 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
               >
                 {canPayCash
                   ? isGuarded
-                    ? `PAY_MOD (${encounter.taxCkb} CKB)`
-                    : `PAY ${encounter.taxCkb} CKB`
+                    ? `PAY_MOD (${effectiveTaxCkb} CKB)`
+                    : `PAY ${effectiveTaxCkb} CKB`
                   : `NEED ${missingCash} MORE`}
               </button>
             </div>
@@ -348,7 +344,7 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
             <div
               style={{
                 ...cardStyle,
-                background: meltProgress > 0 ? "#E5A93C" : "#E6DAC2",
+                background: confirmMelt ? "#E5A93C" : "#E6DAC2",
               }}
             >
               <Tag kind="TRADE" />
@@ -363,7 +359,10 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                       return (
                         <button
                           key={g.id}
-                          onClick={() => setSelectedMeltId(g.id)}
+                          onClick={() => {
+                            setSelectedMeltId(g.id);
+                            setConfirmMelt(false);
+                          }}
                           title={`${g.name} (${g.ckbCapacity} CKB)`}
                           style={{
                             border: `3px solid ${active ? "#C83E37" : "#121113"}`,
@@ -380,33 +379,20 @@ export const ShakedownModal: React.FC<ShakedownModalProps> = ({
                   <div style={{ fontSize: 19, lineHeight: 1.2, flex: 1 }}>
                     Sell <strong>{selectedItem?.name}</strong> for{" "}
                     <strong>{selectedItem?.ckbCapacity} CKB</strong>, pay{" "}
-                    {encounter.taxCkb}, keep{" "}
+                    {effectiveTaxCkb}, keep{" "}
                     <strong style={{ color: "#3E7B4F" }}>+{sellNet} CKB</strong>.
                   </div>
                   <button
                     className="btn btn-crimson"
                     disabled={busy}
-                    onMouseDown={startHoldMelt}
-                    onMouseUp={stopHoldMelt}
-                    onMouseLeave={stopHoldMelt}
-                    onTouchStart={startHoldMelt}
-                    onTouchEnd={stopHoldMelt}
-                    style={{ width: "100%", position: "relative", overflow: "hidden" }}
+                    onClick={handleMeltClick}
+                    style={{ width: "100%" }}
                   >
-                    <div
-                      style={{
-                        position: "absolute",
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: `${meltProgress}%`,
-                        background: "#E5A93C",
-                        opacity: 0.55,
-                      }}
-                    />
-                    <span style={{ position: "relative" }}>
-                      {isGuarded ? "HOLD: MELT-TO-PAY" : "HOLD TO SELL"}
-                    </span>
+                    {confirmMelt
+                      ? "CLICK AGAIN TO CONFIRM MELT"
+                      : isGuarded
+                      ? "MELT-TO-PAY"
+                      : "SELL ITEM"}
                   </button>
                 </>
               ) : (

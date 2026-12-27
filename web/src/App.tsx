@@ -117,6 +117,7 @@ export default function App() {
   const [lastTx, setLastTx] = useState<{ label: string; hash: string } | null>(
     null
   );
+  const [lastError, setLastError] = useState<string | null>(null);
   const [txBusy, setTxBusy] = useState<boolean>(false);
   const [muted, setMutedState] = useState<boolean>(isMuted());
   const [dpadDir, setDpadDir] = useState<{ dx: number; dy: number }>({
@@ -282,8 +283,9 @@ export default function App() {
       return;
     }
     setLockingRun(true);
+    setLastError(null);
     try {
-      const { tx, guard } = await buildRunLockTx({
+      const { tx, guard, sporeOutputIndex } = await buildRunLockTx({
         signer,
         sporeCellOutPoint: equippedGear.outPoint,
         taxCkb: activeMap.taxCkb,
@@ -293,7 +295,7 @@ export default function App() {
       const updatedGuard = {
         ...guard,
         lockTxHash: txHash,
-        outPoint: { txHash, index: "0" },
+        outPoint: { txHash, index: sporeOutputIndex },
       };
       setGearList((list) =>
         list.map((g) =>
@@ -302,6 +304,7 @@ export default function App() {
                 ...g,
                 status: "ON_STREET",
                 txHash,
+                outPoint: { txHash, index: sporeOutputIndex },
                 guard: updatedGuard,
               }
             : g
@@ -314,6 +317,7 @@ export default function App() {
       });
       startRunOnMap();
     } catch (err) {
+      setLastError(String((err as Error)?.message ?? err).slice(0, 140));
       flashStamp("LOCK CANCELLED");
       console.warn("Run lock tx failed:", err);
     } finally {
@@ -365,16 +369,22 @@ export default function App() {
     if (!encounter || txBusy) return;
     if (signer) {
       setTxBusy(true);
+      setLastError(null);
       try {
         const isGuarded =
           equippedGear.status === "ON_STREET" && Boolean(equippedGear.guard);
         let tx: ccc.Transaction;
+        let sporeOutputIndex = "0";
+        let paidTaxCkb = encounter.taxCkb;
         if (isGuarded) {
-          tx = await buildPayModGuardedTx({
+          const built = await buildPayModGuardedTx({
             signer,
             gear: equippedGear,
             taxCkb: encounter.taxCkb,
           });
+          tx = built.tx;
+          sporeOutputIndex = built.sporeOutputIndex;
+          paidTaxCkb = built.paidTaxCkb;
         } else {
           const { script: modLock } = await ccc.Address.fromString(
             MOD_TREASURY_ADDRESS,
@@ -394,7 +404,7 @@ export default function App() {
         const txHash = await signer.sendTransaction(tx);
         setLastTx({ label: isGuarded ? "PAY_MOD" : "TAX_PAY", hash: txHash });
         setChainBalance((b) =>
-          b !== null ? Math.max(0, b - encounter.taxCkb) : null
+          b !== null ? Math.max(0, b - paidTaxCkb) : null
         );
         if (isGuarded) {
           setGearList((list) =>
@@ -404,7 +414,7 @@ export default function App() {
                     ...g,
                     status: "WALLET",
                     txHash,
-                    outPoint: { txHash, index: "0" },
+                    outPoint: { txHash, index: sporeOutputIndex },
                     guard: undefined,
                   }
                 : g
@@ -415,6 +425,7 @@ export default function App() {
           if (ok) void syncWallet();
         });
       } catch (err) {
+        setLastError(String((err as Error)?.message ?? err).slice(0, 140));
         flashStamp("TX CANCELLED");
         setTxBusy(false);
         console.warn("Pay Mod tx failed:", err);
@@ -491,6 +502,7 @@ export default function App() {
           if (ok) void syncWallet();
         });
       } catch (err) {
+        setLastError(String((err as Error)?.message ?? err).slice(0, 140));
         flashStamp("TX CANCELLED");
         setTxBusy(false);
         console.warn("Sell Spore tx failed:", err);
@@ -541,8 +553,9 @@ export default function App() {
         surplus > 0
       ) {
         setTxBusy(true);
+        setLastError(null);
         try {
-          const { tx, surplusCkb } = await buildPocketShaveTx({
+          const { tx, surplusCkb, sporeOutputIndex } = await buildPocketShaveTx({
             signer,
             gear: equippedGear,
           });
@@ -556,7 +569,7 @@ export default function App() {
                     ckbCapacity: g.floorCkb,
                     status: "WALLET",
                     txHash,
-                    outPoint: { txHash, index: "0" },
+                    outPoint: { txHash, index: sporeOutputIndex },
                     guard: undefined,
                   }
                 : g
@@ -573,6 +586,7 @@ export default function App() {
             if (ok) void syncWallet();
           });
         } catch (err) {
+          setLastError(String((err as Error)?.message ?? err).slice(0, 140));
           flashStamp("SHAVE TX CANCELLED");
           console.warn("Pocket shave tx failed:", err);
           setTxBusy(false);
@@ -619,8 +633,12 @@ export default function App() {
     const target = gearList.find((g) => g.id === gearId);
     if (!target || !target.guard) return;
     setRescuingId(gearId);
+    setLastError(null);
     try {
-      const tx = await buildTimeoutRescueTx({ signer, gear: target });
+      const { tx, sporeOutputIndex } = await buildTimeoutRescueTx({
+        signer,
+        gear: target,
+      });
       const txHash = await signer.sendTransaction(tx);
       setLastTx({ label: "TIMEOUT_RESCUE", hash: txHash });
       setGearList((list) =>
@@ -630,7 +648,7 @@ export default function App() {
                 ...g,
                 status: "WALLET",
                 txHash,
-                outPoint: { txHash, index: "0" },
+                outPoint: { txHash, index: sporeOutputIndex },
                 guard: undefined,
               }
             : g
@@ -641,6 +659,7 @@ export default function App() {
         if (ok) void syncWallet();
       });
     } catch (err) {
+      setLastError(String((err as Error)?.message ?? err).slice(0, 140));
       flashStamp("RESCUE NOT READY");
       console.warn("Timeout rescue failed:", err);
     } finally {
@@ -651,15 +670,17 @@ export default function App() {
   const handleCopyCleanEscape = async () => {
     if (!signer || !equippedGear.guard || txBusy) return;
     setTxBusy(true);
+    setLastError(null);
     try {
+      // Export unsigned skeleton so Mod referee can append its auth input before dual signing
       const tx = await buildCleanEscapeTx({ signer, gear: equippedGear });
-      const signed = await signer.signOnlyTransaction(tx);
-      const json = JSON.stringify(signed, (_, v) =>
+      const json = JSON.stringify(tx, (_, v) =>
         typeof v === "bigint" ? v.toString() : v
       );
       await navigator.clipboard.writeText(json);
       flashStamp("CLEAN_ESCAPE TX COPIED!");
     } catch (err) {
+      setLastError(String((err as Error)?.message ?? err).slice(0, 140));
       flashStamp("ESCAPE TX CANCELLED");
       console.warn("Clean escape tx build failed:", err);
     } finally {
@@ -687,6 +708,7 @@ export default function App() {
           1000
         );
         const txHash = await signer.sendTransaction(tx);
+        setLastTx({ label: "SELL_SPORE", hash: txHash });
         setChainBalance((b) => (b !== null ? b + target.ckbCapacity : null));
         void waitCommitted(signer.client, txHash).then((ok) => {
           if (ok) void syncWallet();
@@ -743,8 +765,15 @@ export default function App() {
           1000
         );
         const txHash = await signer.sendTransaction(tx);
-        const actualCap = tx.outputs[0]
-          ? Math.floor(Number(tx.outputs[0].capacity) / 1e8)
+        setLastTx({ label: "MINT_SPORE", hash: txHash });
+        const sporeOutIdx = Math.max(
+          0,
+          tx.outputs.findIndex(
+            (o) => o.type?.args?.toLowerCase() === id.toLowerCase()
+          )
+        );
+        const actualCap = tx.outputs[sporeOutIdx]
+          ? Math.floor(Number(tx.outputs[sporeOutIdx].capacity) / 1e8)
           : template.ckbCapacity;
         const newItem: SporeGear = {
           id: `onchain-${id}`,
@@ -756,6 +785,7 @@ export default function App() {
           status: "WALLET",
           sporeId: id,
           txHash,
+          outPoint: { txHash, index: String(sporeOutIdx) },
         };
         setGearList((l) => [newItem, ...l]);
         setEquippedId(newItem.id);
@@ -1251,6 +1281,33 @@ export default function App() {
           onMeltToPay={handleMeltToPay}
           onBoltResult={handleBoltResult}
         />
+      )}
+
+      {/* TX ERROR NOTICE */}
+      {lastError && (
+        <div
+          style={{
+            marginTop: 6,
+            padding: "5px 10px",
+            background: "#2A1517",
+            border: "2px solid #C83E37",
+            fontSize: 15,
+            color: "#F2E8D5",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <span>TX ERROR: {lastError}</span>
+          <button
+            className="btn btn-crimson"
+            style={{ padding: "2px 6px", fontSize: 8 }}
+            onClick={() => setLastError(null)}
+          >
+            X
+          </button>
+        </div>
       )}
 
       {/* LATEST ON-CHAIN TX */}
