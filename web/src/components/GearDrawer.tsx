@@ -67,6 +67,7 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
   onClose,
 }) => {
   const [flippedId, setFlippedId] = useState<string | null>(null);
+  const [confirmSellId, setConfirmSellId] = useState<string | null>(null);
   const activeGear = gearList.filter((g) => g.status !== "MELTED");
 
   return (
@@ -298,10 +299,19 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                       style={{ padding: "6px 8px" }}
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (confirmSellId !== g.id) {
+                          setConfirmSellId(g.id);
+                          return;
+                        }
+                        setConfirmSellId(null);
                         onSellItem(g.id);
                       }}
                     >
-                      {sellingId === g.id ? "..." : "SELL"}
+                      {sellingId === g.id
+                        ? "..."
+                        : confirmSellId === g.id
+                        ? "CONFIRM?"
+                        : "SELL"}
                     </button>
                   )}
                 </div>

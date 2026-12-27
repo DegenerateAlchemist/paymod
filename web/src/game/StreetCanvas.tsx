@@ -544,17 +544,24 @@ export const StreetCanvas: React.FC<StreetCanvasProps> = ({
 
       // Safe Exit badge
       ctx.fillStyle = "#121113";
+      ctx.font = '8px "Press Start 2P", monospace';
+      const exitLabel = "SAFE EXIT";
+      const exitLabelW = Math.ceil(ctx.measureText(exitLabel).width) + 10;
+      const exitBoxX = Math.min(
+        mapConfig.safeExitCol * TILE + 4,
+        W - exitLabelW - 4
+      );
+      ctx.fillStyle = "#121113";
       ctx.fillRect(
-        mapConfig.safeExitCol * TILE + 8,
+        exitBoxX,
         mapConfig.safeExitRow * TILE + 12,
-        72,
+        exitLabelW,
         18
       );
       ctx.fillStyle = "#E5A93C";
-      ctx.font = '8px "Press Start 2P", monospace';
       ctx.fillText(
-        "SAFE EXIT",
-        mapConfig.safeExitCol * TILE + 12,
+        exitLabel,
+        exitBoxX + 5,
         mapConfig.safeExitRow * TILE + 25
       );
 

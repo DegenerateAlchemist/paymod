@@ -367,6 +367,10 @@ export default function App() {
 
   const handlePayMod = async () => {
     if (!encounter || txBusy) return;
+    let paidTaxCkb = Math.max(
+      encounter.taxCkb,
+      equippedGear.guard?.taxCkb ?? encounter.taxCkb
+    );
     if (signer) {
       setTxBusy(true);
       setLastError(null);
@@ -375,7 +379,6 @@ export default function App() {
           equippedGear.status === "ON_STREET" && Boolean(equippedGear.guard);
         let tx: ccc.Transaction;
         let sporeOutputIndex = "0";
-        let paidTaxCkb = encounter.taxCkb;
         if (isGuarded) {
           const built = await buildPayModGuardedTx({
             signer,
@@ -386,6 +389,7 @@ export default function App() {
           sporeOutputIndex = built.sporeOutputIndex;
           paidTaxCkb = built.paidTaxCkb;
         } else {
+          paidTaxCkb = encounter.taxCkb;
           const { script: modLock } = await ccc.Address.fromString(
             MOD_TREASURY_ADDRESS,
             signer.client
@@ -394,7 +398,7 @@ export default function App() {
             outputs: [
               {
                 lock: modLock,
-                capacity: BigInt(encounter.taxCkb) * 100_000_000n,
+                capacity: BigInt(paidTaxCkb) * 100_000_000n,
               },
             ],
           });
@@ -434,13 +438,14 @@ export default function App() {
         setTxBusy(false);
       }
     } else {
-      setDemoCkb((c) => Math.max(0, c - encounter.taxCkb));
+      paidTaxCkb = encounter.taxCkb;
+      setDemoCkb((c) => Math.max(0, c - paidTaxCkb));
     }
     sfx.payStamp();
-    setTaxPool((p) => p + encounter.taxCkb);
+    setTaxPool((p) => p + paidTaxCkb);
     setStunModSignal({ modId: encounter.modId, ts: Date.now() });
     setFloatSignal({
-      text: `-${encounter.taxCkb} CKB`,
+      text: `-${paidTaxCkb} CKB`,
       color: "#E5A93C",
       ts: Date.now(),
     });
@@ -453,11 +458,15 @@ export default function App() {
     const target = gearList.find((g) => g.id === gearId);
     if (!target) return;
 
+    const isGuarded = target.status === "ON_STREET" && Boolean(target.guard);
+    const effectiveTaxCkb = isGuarded
+      ? Math.max(encounter.taxCkb, target.guard?.taxCkb ?? encounter.taxCkb)
+      : encounter.taxCkb;
+
     if (signer && target.sporeId) {
       setTxBusy(true);
+      setLastError(null);
       try {
-        const isGuarded =
-          target.status === "ON_STREET" && Boolean(target.guard);
         let txHash: string;
         if (isGuarded) {
           const tx = await buildMeltToPayGuardedTx({
@@ -478,7 +487,7 @@ export default function App() {
               outputs: [
                 {
                   lock: modLock,
-                  capacity: BigInt(encounter.taxCkb) * 100_000_000n,
+                  capacity: BigInt(effectiveTaxCkb) * 100_000_000n,
                 },
               ],
             },
@@ -496,7 +505,7 @@ export default function App() {
           label: isGuarded ? "MELT_TO_PAY" : "MELT_PAY",
           hash: txHash,
         });
-        const netReclaimed = target.ckbCapacity - encounter.taxCkb;
+        const netReclaimed = target.ckbCapacity - effectiveTaxCkb;
         setChainBalance((b) => (b !== null ? b + netReclaimed : null));
         void waitCommitted(signer.client, txHash).then((ok) => {
           if (ok) void syncWallet();
@@ -511,16 +520,16 @@ export default function App() {
         setTxBusy(false);
       }
     } else if (chainBalance === null) {
-      const netReclaimed = target.ckbCapacity - encounter.taxCkb;
+      const netReclaimed = target.ckbCapacity - effectiveTaxCkb;
       setDemoCkb((c) => c + netReclaimed);
     }
 
     sfx.meltBurst();
-    const netReclaimed = target.ckbCapacity - encounter.taxCkb;
+    const netReclaimed = target.ckbCapacity - effectiveTaxCkb;
     setGearList((list) =>
       list.map((g) => (g.id === gearId ? { ...g, status: "MELTED" } : g))
     );
-    setTaxPool((p) => p + encounter.taxCkb);
+    setTaxPool((p) => p + effectiveTaxCkb);
     setStunModSignal({ modId: encounter.modId, ts: Date.now() });
     setFloatSignal({
       text: `+${netReclaimed} CKB`,
