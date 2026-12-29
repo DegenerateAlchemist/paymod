@@ -228,6 +228,20 @@ function findSporeOutput(
   return { output: tx.outputs[index], index };
 }
 
+function minSporeWalletCapacity(
+  ownerLock: ccc.Script,
+  sporeType: ccc.Script,
+  outputData: string
+): bigint {
+  const probe = ccc.CellOutput.from({
+    capacity: 0n,
+    lock: ownerLock,
+    type: sporeType,
+  });
+  const dataBytes = ccc.bytesFrom(outputData).length;
+  return BigInt(Number(probe.occupiedSize) + dataBytes) * CKB;
+}
+
 export async function buildRunLockTx(params: {
   signer: ccc.Signer;
   sporeCellOutPoint: ccc.OutPointLike;
@@ -244,13 +258,20 @@ export async function buildRunLockTx(params: {
   const ownerLock = (await signer.getRecommendedAddressObj()).script;
   const tip = BigInt((await client.getTip()).toString());
   const timeoutSince = tip + (params.timeoutBlocks ?? DEFAULT_TIMEOUT_BLOCKS);
-  const floorCkb = params.floorCkb ?? DEFAULT_FLOOR_CKB;
 
   const sporeCell = await client.getCell(sporeCellOutPoint);
   if (!sporeCell || !sporeCell.cellOutput.type) {
     throw new Error("Spore cell not found on-chain.");
   }
   const sporeId = sporeCell.cellOutput.type.args;
+  const minWalletCkb = Number(
+    minSporeWalletCapacity(
+      ownerLock,
+      sporeCell.cellOutput.type,
+      sporeCell.outputData
+    ) / CKB
+  );
+  const floorCkb = Math.max(params.floorCkb ?? DEFAULT_FLOOR_CKB, minWalletCkb);
 
   const guardLock = buildStreetLockScript({
     ownerLockHash: ownerLock.hash(),
@@ -436,7 +457,13 @@ export async function buildPocketShaveTx(params: {
   });
 
   const { output: sporeOut, index: sporeIdx } = findSporeOutput(tx, sporeId);
-  sporeOut.capacity = floorShannons;
+  const minWalletCap = minSporeWalletCapacity(
+    ownerLock,
+    guardedCell.cellOutput.type,
+    guardedCell.outputData
+  );
+  sporeOut.capacity =
+    floorShannons >= minWalletCap ? floorShannons : minWalletCap;
 
   await ensureOwnerInput(tx as unknown as ccc.Transaction, signer, ownerLock.hash());
   await tx.completeInputsByCapacity(

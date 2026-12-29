@@ -40,6 +40,30 @@ import { GearSprite, PayModLogo } from "./components/PixelIcons";
 import { MobileControls } from "./components/MobileControls";
 
 const SAVE_KEY = "paymod_save_v1";
+const TX_LOG_KEY = "paymod_tx_log_v1";
+
+interface TxRecord {
+  label: string;
+  hash: string;
+  ts: number;
+}
+
+function loadTxLog(): TxRecord[] {
+  try {
+    const raw = localStorage.getItem(TX_LOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is TxRecord =>
+        typeof x?.label === "string" &&
+        typeof x?.hash === "string" &&
+        typeof x?.ts === "number"
+    );
+  } catch {
+    return [];
+  }
+}
 
 interface SavedProgress {
   rep: number;
@@ -114,11 +138,21 @@ export default function App() {
   const [rescuingId, setRescuingId] = useState<string | null>(null);
   const [lockingRun, setLockingRun] = useState<boolean>(false);
   const [tipBlock, setTipBlock] = useState<bigint | null>(null);
-  const [lastTx, setLastTx] = useState<{ label: string; hash: string } | null>(
-    null
-  );
+  const [txLog, setTxLog] = useState<TxRecord[]>(() => loadTxLog());
   const [lastError, setLastError] = useState<string | null>(null);
   const [txBusy, setTxBusy] = useState<boolean>(false);
+
+  const recordTx = useCallback((label: string, hash: string) => {
+    setTxLog((prev) => {
+      const next = [{ label, hash, ts: Date.now() }, ...prev.filter((t) => t.hash !== hash)].slice(0, 6);
+      try {
+        localStorage.setItem(TX_LOG_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   const [muted, setMutedState] = useState<boolean>(isMuted());
   const [dpadDir, setDpadDir] = useState<{ dx: number; dy: number }>({
     dx: 0,
@@ -310,7 +344,7 @@ export default function App() {
             : g
         )
       );
-      setLastTx({ label: "RUN_LOCK", hash: txHash });
+      recordTx("RUN_LOCK", txHash);
       flashStamp("LOCKED ON-CHAIN!");
       void waitCommitted(signer.client, txHash).then((ok) => {
         if (ok) void syncWallet();
@@ -406,7 +440,7 @@ export default function App() {
           await tx.completeFeeBy(signer, 1000);
         }
         const txHash = await signer.sendTransaction(tx);
-        setLastTx({ label: isGuarded ? "PAY_MOD" : "TAX_PAY", hash: txHash });
+        recordTx(isGuarded ? "PAY_MOD" : "TAX_PAY", txHash);
         setChainBalance((b) =>
           b !== null ? Math.max(0, b - paidTaxCkb) : null
         );
@@ -501,10 +535,7 @@ export default function App() {
           );
           txHash = await signer.sendTransaction(tx);
         }
-        setLastTx({
-          label: isGuarded ? "MELT_TO_PAY" : "MELT_PAY",
-          hash: txHash,
-        });
+        recordTx(isGuarded ? "MELT_TO_PAY" : "MELT_PAY", txHash);
         const netReclaimed = target.ckbCapacity - effectiveTaxCkb;
         setChainBalance((b) => (b !== null ? b + netReclaimed : null));
         void waitCommitted(signer.client, txHash).then((ok) => {
@@ -569,7 +600,7 @@ export default function App() {
             gear: equippedGear,
           });
           const txHash = await signer.sendTransaction(tx);
-          setLastTx({ label: "POCKET_SHAVE", hash: txHash });
+          recordTx("POCKET_SHAVE", txHash);
           setGearList((list) =>
             list.map((g) =>
               g.id === equippedGear.id
@@ -649,7 +680,7 @@ export default function App() {
         gear: target,
       });
       const txHash = await signer.sendTransaction(tx);
-      setLastTx({ label: "TIMEOUT_RESCUE", hash: txHash });
+      recordTx("TIMEOUT_RESCUE", txHash);
       setGearList((list) =>
         list.map((g) =>
           g.id === gearId
@@ -717,7 +748,7 @@ export default function App() {
           1000
         );
         const txHash = await signer.sendTransaction(tx);
-        setLastTx({ label: "SELL_SPORE", hash: txHash });
+        recordTx("SELL_SPORE", txHash);
         setChainBalance((b) => (b !== null ? b + target.ckbCapacity : null));
         void waitCommitted(signer.client, txHash).then((ok) => {
           if (ok) void syncWallet();
@@ -774,7 +805,7 @@ export default function App() {
           1000
         );
         const txHash = await signer.sendTransaction(tx);
-        setLastTx({ label: "MINT_SPORE", hash: txHash });
+        recordTx("MINT_SPORE", txHash);
         const sporeOutIdx = Math.max(
           0,
           tx.outputs.findIndex(
@@ -1319,37 +1350,66 @@ export default function App() {
         </div>
       )}
 
-      {/* LATEST ON-CHAIN TX */}
-      {lastTx && (
+      {/* ON-CHAIN PUDGE EXPLORER TX HISTORY */}
+      <div
+        style={{
+          marginTop: 6,
+          padding: "6px 10px",
+          background: "#1B191D",
+          border: "2px solid #2A2730",
+          fontSize: 15,
+          color: "#F2E8D5",
+          display: "flex",
+          flexDirection: "column",
+          gap: 6,
+        }}
+      >
         <div
           style={{
-            marginTop: 6,
-            padding: "5px 10px",
-            background: "#1B191D",
-            border: "2px solid #2A2730",
-            fontSize: 16,
-            color: "#F2E8D5",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
             gap: 8,
+            flexWrap: "wrap",
           }}
         >
-          <span>
-            LAST TX: <strong style={{ color: "#E5A93C" }}>{lastTx.label}</strong>{" "}
-            ({lastTx.hash.slice(0, 10)}..{lastTx.hash.slice(-6)})
+          <span className="font-pixel" style={{ fontSize: 8, color: "#E5A93C" }}>
+            PUDGE EXPLORER LOG ({txLog.length})
           </span>
           <a
-            href={pudgeExplorerTx(lastTx.hash)}
+            href={pudgeExplorerTx(STREET_LOCK_DEPLOYMENT.txHash)}
             target="_blank"
             rel="noreferrer"
             className="font-pixel"
-            style={{ fontSize: 8, color: "#E5A93C", textDecoration: "none" }}
+            style={{ fontSize: 7, color: "#B8AEA0", textDecoration: "none" }}
           >
-            EXPLORER -&gt;
+            CONTRACT TX -&gt;
           </a>
         </div>
-      )}
+        {txLog.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {txLog.map((item) => (
+              <a
+                key={item.hash}
+                href={pudgeExplorerTx(item.hash)}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  padding: "3px 7px",
+                  background: "#121113",
+                  border: "1px solid #3A3542",
+                  color: "#F2E8D5",
+                  textDecoration: "none",
+                  fontSize: 14,
+                }}
+              >
+                <strong style={{ color: "#E5A93C" }}>{item.label}</strong>{" "}
+                {item.hash.slice(0, 8)}..{item.hash.slice(-4)} -&gt;
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* STASH / SPORE LOCKER */}
       {drawerOpen && (
