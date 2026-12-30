@@ -12,7 +12,8 @@ Top-down street extraction game on Nervos CKB where player gear lives as native 
 ## Repository layout
 
 - `contracts/paymod-street-lock`: Rust CKB Lock Script enforcing `TIMEOUT_RESCUE`, `CLEAN_ESCAPE`, `PAY_MOD` and `POCKET_SHAVE`.
-- `tests`: CKB-VM integration tests via `ckb-testtool`.
+- `tests`: 9 CKB-VM integration and adversarial tests via `ckb-testtool`.
+- `CONTRACT_NOTES.md`: Measured CKB-VM cycle counts, occupied capacity math and error codes.
 - `web`: React + TypeScript + Canvas frontend integrated with `@ckb-ccc/connector-react` and `@ckb-ccc/spore`.
 - `scripts`: Pudge Testnet deployment script.
 
