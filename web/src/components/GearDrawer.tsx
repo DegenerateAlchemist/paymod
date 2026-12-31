@@ -264,10 +264,17 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                   </>
                 )}
 
-                <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    marginTop: 8,
+                  }}
+                >
                   <button
                     className={`btn ${isEquipped ? "btn-gold" : "btn-paper"}`}
-                    style={{ flex: 1, padding: "6px" }}
+                    style={{ flex: "1 1 72px", padding: "6px 5px", fontSize: 8 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onEquip(g.id);
@@ -279,7 +286,7 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                     <button
                       className={`btn ${canRescue ? "btn-gold" : "btn-paper"}`}
                       disabled={!canRescue || Boolean(rescuingId) || minting}
-                      style={{ padding: "6px 8px" }}
+                      style={{ flex: "1 1 64px", padding: "6px 5px", fontSize: 8 }}
                       title={
                         canRescue
                           ? "Trigger permissionless TIMEOUT_RESCUE"
@@ -296,7 +303,7 @@ export const GearDrawer: React.FC<GearDrawerProps> = ({
                     <button
                       className="btn btn-crimson"
                       disabled={Boolean(sellingId) || minting}
-                      style={{ padding: "6px 8px" }}
+                      style={{ flex: "1 1 64px", padding: "6px 5px", fontSize: 8 }}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (confirmSellId !== g.id) {
